@@ -66,6 +66,11 @@ This guide covers advanced topics for mod development and assumes you have alrea
   - [Window and Monitors](#window-and-monitors)
   - [Mod Configuration](#mod-configuration)
   - [Game Versions](#game-versions)
+  - [Version Builds](#version-builds)
+    - [Declaring a build](#declaring-a-build)
+    - [Data files of a build](#data-files-of-a-build)
+    - [The scanner and the player](#the-scanner-and-the-player)
+    - [Before you rely on it](#before-you-rely-on-it)
   - [Capabilities and the Scanner](#capabilities-and-the-scanner)
     - [Declaring capabilities](#declaring-capabilities)
     - [Hard refusals](#hard-refusals)
@@ -1594,6 +1599,72 @@ Rules:
 
 ---
 
+## Version Builds
+
+A mod can ship two builds in one upload: the one for the game version players are on, and one for a newer game version, such as a beta branch. Each player gets the build made for their game from the same Workshop item, and when the newer version becomes the default one, players move to the new build without you uploading anything.
+
+Use it when your mod has to change for an update that is still in beta. Without it you choose between updating early, which breaks the mod for everyone on the current version, and updating on release day, when every mod that depends on yours has to catch up at once.
+
+### Declaring a build
+
+```xml
+<Assemblies>
+  <Assembly>MyMod.dll</Assembly>             <!-- the build for the current game -->
+</Assemblies>
+<VersionBuilds>
+  <Build>
+    <MinGameVersion>1.0.2</MinGameVersion>   <!-- the first game version this build is for -->
+    <Folder>1.0.2</Folder>                   <!-- a folder inside your mod, named as you like -->
+    <Assemblies>
+      <Assembly>MyMod.dll</Assembly>         <!-- relative to that folder -->
+    </Assemblies>
+  </Build>
+</VersionBuilds>
+```
+
+```
+MyMod/
+├── manifest.xml
+├── MyMod.dll          built against the current game
+├── Textures/          shared by both builds
+└── 1.0.2/
+    ├── MyMod.dll      built against the newer game
+    └── LootTables/    read only while this build is in use
+```
+
+- The game uses the build with the highest `<MinGameVersion>` it has reached. A game older than every build uses `<Assemblies>` and the mod folder, as it always did.
+- `<MinGameVersion>` is a plain version of up to four numbers (`1.0.2`, `1.0.1.4`), without wildcard or range. A beta often differs from the default branch only by its revision, so the fourth number counts: `1.0.1.4` starts at 101-Rev4.
+- A mod can have several builds. Each needs a folder of its own, and the DLLs of `<Assemblies>` stay outside those folders.
+- Both builds can keep the same DLL name. Only one of them is ever loaded, under the same mod `<ID>` and with the same settings and saved data.
+- A build without `<Assemblies>` keeps the mod's DLLs and only brings its data files.
+- A build with DLLs of its own needs its class that implements `IMod`, as `<Assemblies>` does. The game checks every build when it reads the manifest, so a build with a wrong DLL list is reported on the day you make it and not on the day the game reaches it.
+- In a mod with builds, every DLL inside a build's folder, or next to a listed DLL, has to be listed.
+- `<ModVersion>`, `<Capabilities>`, `<Prerequisites>` and `<GameVersions>` are shared. Declare every capability that either build uses, and list both game versions in `<GameVersions>`.
+
+### Data files of a build
+
+The folder of the build in use is read like a second mod folder, after the mod's own: `Textures` (with `Items` and `Paper`), `Sounds`, `Localization`, `LootTables`, `Books` and `GunMods`.
+
+- A file in the build's folder is added to the shared ones.
+- A file that has the same name as a shared file replaces it: the shared file is not read at all. That is how a build changes a loot file or a book instead of adding to it. The extension may differ as long as the game reads both, so `pistol.jpg` replaces `pistol.png` and `shot.ogg` replaces `shot.wav`, while a `guns.txt` note leaves `guns.json` alone.
+- Localization is the exception and merges line by line. The build's `en.csv` adds its keys to the shared `en.csv` and replaces the keys both have.
+- Something only one build uses but that harms nobody, such as a sprite, can simply stay in the shared folders.
+- The Gun Mod Editor only writes into the mod's own `GunMods` folder, and the Paper Editor creates new books in the mod's own `Books` folder. Move a file into a build's folder by hand. While the build in use ships its own `GunMods/placements.json`, the Gun Mod Editor does not offer the mod at all, because the file it would write is not the one that loads.
+
+### The scanner and the player
+
+- The scanner judges the build that runs, on the game it runs on. `mod-scan <id>` lists your builds and says which one it scanned, so run it once on each game version before you publish.
+- The DLLs of the other builds must be .NET assemblies listed in their `<Build>`. They are part of the mod's fingerprint, and nothing loads them while their build is not in use. What their code calls is judged when their build runs, but what the file carries is checked right away: an embedded executable, an opaque data blob or a bundled copy of Harmony is refused in any build.
+- A player approves the mod once. The first time their game moves to another build, that build is scanned: when it uses nothing they did not approve it loads without a question, and when it uses a new capability the mod waits for "Review and enable", as it does after one of your updates.
+- The Mods menu shows which build is in use.
+
+### Before you rely on it
+
+- Version builds exist from game version 1.0.1.3 on. An older game refuses to activate a mod that carries a second build, and turns off an active mod that gains one, because it sees a DLL its manifest does not explain. Publish a mod with builds only once that update is on the default branch.
+- When the newer version has been the default one for a while, drop the old build: move the new files into the mod folder, list the DLL under `<Assemblies>` and remove `<VersionBuilds>`.
+
+---
+
 ## Capabilities and the Scanner
 
 A mod DLL runs with the same rights as the game, so the game cannot make a mod safe. What it does instead is make the player's **Activate** click an informed decision and remember exactly what was approved. When a player activates your mod, the game reads your DLLs (without loading them) and checks, in this order, before it writes the approval:
@@ -1994,6 +2065,7 @@ Open the **F8 console** first: every mod logs its load result, asset counts, and
 | `PlaySound` returns false / warning `Audio identifier ... was not found` | The mod ID or sound key doesn't match. The full identifier is `<manifest ID>:<file name without extension>`. Check the `sound(s) loaded` count in the console. Sounds also finish loading a few frames after startup ([wait for them](#knowing-when-your-assets-are-ready) if playing very early). |
 | `GetLocalized` returns the key itself | No entry for that key in the current locale's CSV or in `en.csv`, or the file name doesn't match the game's locale code. Look for the one-time `[ModHelper]` warning and check the `localization entries loaded` count in the console. |
 | The Mods menu shows "Not made for game version ..." on my mod, or an entry of `<GameVersions>` is red | No entry of your `<GameVersions>` covers the running game, or an entry is not a version the game understands (an open-ended range such as `1.0 - *`, or the store label `100-Rev14` instead of `1.0.0.14`). `mod-scan <id>` prints each entry with its verdict. Write `1.0.0` for every revision of 1.0.0. The mod still loads. See [Game Versions](#game-versions). |
+| My mod has a `<VersionBuilds>` block and the wrong DLL loads, or a data file of the build is ignored | `mod-scan <id>` prints every build and marks the one in use. The game takes the build with the highest `<MinGameVersion>` it has reached, so check the number against the game's version (`101-Rev4` is `1.0.1.4`). Data files are read only from the folder of the build in use, in the same folder names as at the mod's root. See [Version Builds](#version-builds). |
 | `requires '<id>' which is not loaded/enabled` warning | Your manifest lists a `<Prerequisites>` mod that isn't enabled. Enable it, or drop the dependency. |
 | My mod references another mod's DLL and is refused with `unlisted-reference`, or fails to load with a missing assembly | The other mod must be listed in your `<Prerequisites>` and installed (the scanner accepts references to a prerequisite's listed DLLs only), and it must be active, since the loader resolves the DLL from the prerequisite's folder once that mod runs. Never copy its DLL into your folder. See [Depending on another mod](#depending-on-another-mod). |
 | Harmony patch never runs | The target type/method name is wrong, or the mod is disabled; patches are only applied to **enabled** mods, at launch. |
